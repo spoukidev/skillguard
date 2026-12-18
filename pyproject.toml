@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skillguard"
+version = "0.1.0"
+description = "Security Auditor & Rug-Pull Detector for AI Agent Skills, Rules Files, and MCP Configs."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+  {name = "Ahmed Iyad Hamoudi", email = "spoukihome@gmail.com"}
+]
+keywords = [
+  "ai-security",
+  "agent-security",
+  "mcp",
+  "prompt-injection",
+  "rug-pull",
+  "cursorrules",
+  "claude-code",
+  "sarif",
+  "devsecops",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Security",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+]
+
+[project.scripts]
+skillguard = "skillguard.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/spoukidev/skillguard"
+Repository = "https://github.com/spoukidev/skillguard"
+Issues = "https://github.com/spoukidev/skillguard/issues"
+
+[tool.setuptools.packages.find]
+include = ["skillguard*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

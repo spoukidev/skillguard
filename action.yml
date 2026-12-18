@@ -1,0 +1,68 @@
+name: "skillguard — Agent Skill & MCP Rug-Pull Auditor"
+description: "Audit SKILL.md, CLAUDE.md, .cursorrules, AGENTS.md, and MCP manifests for prompt injection, hidden Unicode smuggling, exfiltration, and rug-pulls."
+author: "Ahmed Iyad Hamoudi (spoukidev)"
+branding:
+  icon: "shield"
+  color: "red"
+
+inputs:
+  path:
+    description: "Target directory or file to scan"
+    required: false
+    default: "."
+  mode:
+    description: "Command mode: 'scan' or 'verify'"
+    required: false
+    default: "scan"
+  fail-on:
+    description: "Minimum severity to fail the workflow (critical, high, medium, low, info, none)"
+    required: false
+    default: "high"
+  sarif-file:
+    description: "Optional path to write SARIF 2.1.0 output (scan mode)"
+    required: false
+    default: "skillguard.sarif"
+  lockfile:
+    description: "Path to skillguard.lock (verify mode)"
+    required: false
+    default: "skillguard.lock"
+  policy:
+    description: "Optional path to .skillguard.json policy file"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Run skillguard
+      shell: bash
+      run: |
+        export PYTHONPATH="${{ github.action_path }}:${PYTHONPATH:-}"
+        POLICY_ARGS=()
+        if [ -n "${{ inputs.policy }}" ]; then
+          POLICY_ARGS=(--policy "${{ inputs.policy }}")
+        fi
+
+        if [ "${{ inputs.mode }}" = "verify" ]; then
+          python -m skillguard verify "${{ inputs.path }}" \
+            --lockfile "${{ inputs.lockfile }}" \
+            --fail-on "${{ inputs.fail-on }}" \
+            "${POLICY_ARGS[@]}"
+        else
+          if [ -n "${{ inputs.sarif-file }}" ]; then
+            python -m skillguard scan "${{ inputs.path }}" \
+              --format sarif \
+              --output "${{ inputs.sarif-file }}" \
+              --fail-on none \
+              "${POLICY_ARGS[@]}"
+          fi
+          python -m skillguard scan "${{ inputs.path }}" \
+            --format text \
+            --fail-on "${{ inputs.fail-on }}" \
+            "${POLICY_ARGS[@]}"
+        fi
