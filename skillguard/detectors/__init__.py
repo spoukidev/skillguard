@@ -68,7 +68,21 @@ def scan_target(target: DiscoveredTarget, policy: PolicyConfig | None = None) ->
 
     if target.kind == TargetKind.MCP_MANIFEST:
         # Specialized JSON/schema auditing gives precise JSON paths & MCP supply-chain checks
-        findings.extend(mcp_manifest.scan_mcp_manifest(target.content, target.rel_path, policy=policy))
+        mcp_findings = mcp_manifest.scan_mcp_manifest(target.content, target.rel_path, policy=policy)
+        findings.extend(mcp_findings)
+        # If JSON parsing failed (e.g. JSONC comments/trailing commas or invalid JSON), fall back to text detectors
+        json_ok = True
+        try:
+            import json as _json
+
+            parsed = _json.loads(target.content)
+            json_ok = isinstance(parsed, dict)
+        except Exception:
+            json_ok = False
+        if not json_ok:
+            findings.extend(hidden_markup.scan_hidden_markup(target.content, target.rel_path))
+            findings.extend(instruction_hijack.scan_instruction_hijack(target.content, target.rel_path))
+            findings.extend(exfiltration.scan_exfiltration(target.content, target.rel_path, policy=policy))
         # Also catch raw-file Unicode smuggling outside description fields
         raw_unicode = unicode_stealth.scan_unicode_stealth(target.content, target.rel_path)
         existing_lines = {(f.line, f.rule_id) for f in findings}

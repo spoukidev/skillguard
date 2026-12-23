@@ -47,6 +47,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     report = scan_path(target, policy=policy, scan_all=args.all)
 
+    out_path = Path(args.output) if args.output else None
+    no_color = args.no_color or (out_path is not None)
     fmt = args.format
     if fmt == "json":
         rendered = format_scan_json(report)
@@ -55,18 +57,19 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     elif fmt == "markdown":
         rendered = format_scan_markdown(report)
     else:
-        rendered = format_scan_terminal(report, no_color=args.no_color)
+        rendered = format_scan_terminal(report, no_color=no_color)
 
-    out_path = Path(args.output) if args.output else None
     _write_or_print(rendered, out_path)
     if out_path is not None and not args.quiet:
         print(f"Wrote {fmt} report to {out_path}", file=sys.stderr)
 
-    fail_on: Severity | None = None
-    if args.fail_on and args.fail_on.lower() != "none":
-        fail_on = Severity.from_str(args.fail_on)
+    fail_on: Severity | None
+    if args.fail_on is not None:
+        fail_on = None if args.fail_on.lower() == "none" else Severity.from_str(args.fail_on)
     elif policy.fail_on is not None:
         fail_on = policy.fail_on
+    else:
+        fail_on = Severity.HIGH
 
     return 1 if report.exceeds_threshold(fail_on) else 0
 
@@ -97,17 +100,24 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         scan_all=args.all,
     )
 
+    out_path = Path(args.output) if args.output else None
+    no_color = args.no_color or (out_path is not None)
     if args.format == "json":
         rendered = json.dumps(report.to_dict(), indent=2, ensure_ascii=False)
     elif args.format == "markdown":
         rendered = format_verify_markdown(report)
     else:
-        rendered = format_verify_terminal(report, no_color=args.no_color)
+        rendered = format_verify_terminal(report, no_color=no_color)
 
-    out_path = Path(args.output) if args.output else None
     _write_or_print(rendered, out_path)
 
-    fail_on = Severity.from_str(args.fail_on) if args.fail_on and args.fail_on.lower() != "none" else Severity.MEDIUM
+    fail_on: Severity | None
+    if args.fail_on and args.fail_on.lower() == "none":
+        fail_on = None
+    elif args.fail_on:
+        fail_on = Severity.from_str(args.fail_on)
+    else:
+        fail_on = Severity.MEDIUM
     return 1 if report.exceeds_threshold(fail_on) else 0
 
 
@@ -117,12 +127,13 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     policy = load_policy(new_path, explicit_path=Path(args.policy) if args.policy else None)
     data = diff_paths(old_path, new_path, policy=policy, scan_all=args.all)
 
+    out_path = Path(args.output) if args.output else None
+    no_color = args.no_color or (out_path is not None)
     if args.format == "json":
         rendered = json.dumps(data, indent=2, ensure_ascii=False)
     else:
-        rendered = format_diff_terminal(data, no_color=args.no_color)
+        rendered = format_diff_terminal(data, no_color=no_color)
 
-    out_path = Path(args.output) if args.output else None
     _write_or_print(rendered, out_path)
 
     if args.fail_on_rugpull and data["rug_pull_suspected"]:
@@ -151,6 +162,7 @@ def _cmd_init_policy(args: argparse.Namespace) -> int:
     if out.exists() and not args.force:
         print(f"Refusing to overwrite existing {out} (pass --force to overwrite).", file=sys.stderr)
         return 2
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(default_policy_template(), indent=2) + "\n", encoding="utf-8")
     print(f"Created starter policy -> {out}")
     return 0
@@ -178,9 +190,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--output", "-o", help="Write report to a file instead of stdout")
     p_scan.add_argument(
         "--fail-on",
-        default="high",
+        default=None,
         choices=("critical", "high", "medium", "low", "info", "none"),
-        help="Exit non-zero if findings meet or exceed this severity (default: high)",
+        help="Exit non-zero if findings meet or exceed this severity (default: policy fail_on or high)",
     )
     p_scan.add_argument("--policy", help="Path to .skillguard.json policy file")
     p_scan.add_argument("--all", action="store_true", help="Scan all text/markdown/JSON files, not just auto-discovered agent files")
@@ -245,10 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except FileNotFoundError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 2
-    except ValueError as exc:
+    except (FileNotFoundError, ValueError, OSError, KeyError, TypeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 

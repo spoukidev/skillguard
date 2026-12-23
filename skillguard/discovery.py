@@ -122,7 +122,7 @@ def classify_path(rel_posix: str, content: str | None = None) -> TargetKind | No
             return TargetKind.AGENT_RULES
         if ".claude/" in joined and name.endswith(".md"):
             return TargetKind.SKILL
-        if ".claude/" in joined and name == "settings.json":
+        if ".claude/" in joined and name in ("settings.json", "settings.local.json"):
             return TargetKind.MCP_MANIFEST
         if "/skills/" in f"/{joined}" and name.endswith(".md"):
             return TargetKind.SKILL
@@ -139,20 +139,36 @@ def classify_path(rel_posix: str, content: str | None = None) -> TargetKind | No
     return None
 
 
-def _read_target(file_path: Path, rel_path: str, kind: TargetKind) -> DiscoveredTarget | None:
+def _decode_bytes(raw: bytes) -> str | None:
+    """Decode UTF-8/UTF-16/UTF-32 text bytes, returning None only for genuine binary blobs."""
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return raw.decode("utf-32", errors="replace")
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    # Strip occasional injected NUL bytes in text files, while still skipping dense binary blobs
+    head = raw[:4096]
+    if head and head.count(b"\x00") > max(4, len(head) // 10):
+        return None
+    return raw.replace(b"\x00", b"").decode("utf-8", errors="replace")
+
+
+def _read_target(file_path: Path, rel_path: str, kind: TargetKind, root: Path | None = None) -> DiscoveredTarget | None:
     try:
-        stat = file_path.stat()
-        if stat.st_size > MAX_FILE_BYTES:
-            return None
-        raw = file_path.read_bytes()
+        if root is not None and file_path.is_symlink():
+            if not file_path.resolve().is_relative_to(root):
+                return None
+        with file_path.open("rb") as fh:
+            raw = fh.read(MAX_FILE_BYTES + 1)
     except OSError:
         return None
 
-    # Skip obvious binary files containing NUL bytes
-    if b"\x00" in raw[:4096]:
+    if len(raw) > MAX_FILE_BYTES:
+        raw = raw[:MAX_FILE_BYTES]
+
+    content = _decode_bytes(raw)
+    if content is None:
         return None
 
-    content = raw.decode("utf-8", errors="replace")
     return DiscoveredTarget(
         path=str(file_path),
         rel_path=rel_path,
@@ -174,10 +190,13 @@ def discover_targets(
 
     if resolved.is_file():
         rel = resolved.name
-        raw_preview = resolved.read_bytes()
-        if b"\x00" in raw_preview[:4096]:
+        with resolved.open("rb") as fh:
+            raw_preview = fh.read(MAX_FILE_BYTES + 1)
+        if len(raw_preview) > MAX_FILE_BYTES:
+            raw_preview = raw_preview[:MAX_FILE_BYTES]
+        text = _decode_bytes(raw_preview)
+        if text is None:
             return []
-        text = raw_preview.decode("utf-8", errors="replace")
         kind = classify_path(rel, text)
         if kind is None:
             if resolved.suffix.lower() == ".json" and _looks_like_mcp_json(text):
@@ -215,14 +234,22 @@ def discover_targets(
             if kind is None:
                 continue
 
-            target = _read_target(full, rel_posix, kind)
+            target = _read_target(full, rel_posix, kind, root=resolved)
             if target is None:
                 continue
 
             # Refine JSON classification once content is loaded
             if target.kind == TargetKind.MCP_MANIFEST and full.suffix.lower() == ".json":
-                # Keep explicit MCP filenames; for heuristic matches ensure valid JSON/MCP shape
-                if full.name.lower() not in EXACT_MCP_NAMES and not _looks_like_mcp_json(target.content):
+                is_claude_settings = ".claude/" in rel_posix.lower() and full.name.lower() in (
+                    "settings.json",
+                    "settings.local.json",
+                )
+                # Keep explicit MCP filenames & Claude settings; for heuristic matches ensure valid JSON/MCP shape
+                if (
+                    full.name.lower() not in EXACT_MCP_NAMES
+                    and not is_claude_settings
+                    and not _looks_like_mcp_json(target.content)
+                ):
                     if not scan_all:
                         continue
                     target.kind = TargetKind.UNKNOWN

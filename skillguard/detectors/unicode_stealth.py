@@ -218,17 +218,25 @@ def scan_unicode_stealth(
         if cp == 0xFEFF and idx == 0:
             continue
         if cp in ZERO_WIDTH_CHARS:
-            # Allow a single ZWJ between emoji/high codepoints
+            # Allow a single ZWJ between genuine emoji codepoints (not between other zero-width chars)
             if cp == 0x200D and idx > 0 and idx + 1 < len(text):
-                if ord(text[idx - 1]) > 0x2000 and ord(text[idx + 1]) > 0x2000:
+                prev_cp = ord(text[idx - 1])
+                next_cp = ord(text[idx + 1])
+                if (
+                    prev_cp >= 0x2600
+                    and next_cp >= 0x2600
+                    and prev_cp not in ZERO_WIDTH_CHARS
+                    and next_cp not in ZERO_WIDTH_CHARS
+                ):
                     continue
             rel_line, col = _line_col(text, idx)
             zw_lines.setdefault(rel_line, []).append((col, f"U+{cp:04X}"))
 
+    total_zw = sum(len(items) for items in zw_lines.values())
     for rel_line, items in zw_lines.items():
-        # Flag any mid-file BOM or >= 2 invisible chars on a single line (or >= 3 across file)
+        # Flag any mid-file BOM, >= 2 invisible chars on a single line, or >= 3 scattered across the file
         has_mid_bom = any(code == "U+FEFF" for _, code in items)
-        if len(items) >= 2 or has_mid_bom:
+        if len(items) >= 2 or has_mid_bom or total_zw >= 3:
             rule = rule_map["SG003"]
             codes = ", ".join(sorted({c for _, c in items}))
             findings.append(
@@ -241,7 +249,7 @@ def scan_unicode_stealth(
                     line=base_line + rel_line - 1,
                     column=items[0][0],
                     snippet=_line_snippet(text, rel_line),
-                    evidence=f"Suspicious zero-width characters on line: {codes} (count={len(items)})",
+                    evidence=f"Suspicious zero-width characters on line: {codes} (line_count={len(items)}, file_total={total_zw})",
                     remediation=rule.remediation,
                     json_path=json_path,
                     owasp_agentic=list(rule.owasp_agentic),

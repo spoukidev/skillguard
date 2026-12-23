@@ -41,28 +41,36 @@ runs:
 
     - name: Run skillguard
       shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_LOCKFILE: ${{ inputs.lockfile }}
+        INPUT_POLICY: ${{ inputs.policy }}
       run: |
-        export PYTHONPATH="${{ github.action_path }}:${PYTHONPATH:-}"
+        export PYTHONPATH="${ACTION_PATH}:${PYTHONPATH:-}"
         POLICY_ARGS=()
-        if [ -n "${{ inputs.policy }}" ]; then
-          POLICY_ARGS=(--policy "${{ inputs.policy }}")
+        if [ -n "$INPUT_POLICY" ]; then
+          POLICY_ARGS=(--policy "$INPUT_POLICY")
         fi
 
-        if [ "${{ inputs.mode }}" = "verify" ]; then
-          python -m skillguard verify "${{ inputs.path }}" \
-            --lockfile "${{ inputs.lockfile }}" \
-            --fail-on "${{ inputs.fail-on }}" \
+        if [ "$INPUT_MODE" = "verify" ]; then
+          python -m skillguard verify "$INPUT_PATH" \
+            --lockfile "$INPUT_LOCKFILE" \
+            --fail-on "$INPUT_FAIL_ON" \
             "${POLICY_ARGS[@]}"
         else
-          if [ -n "${{ inputs.sarif-file }}" ]; then
-            python -m skillguard scan "${{ inputs.path }}" \
+          if [ -n "$INPUT_SARIF_FILE" ]; then
+            python -m skillguard scan "$INPUT_PATH" \
               --format sarif \
-              --output "${{ inputs.sarif-file }}" \
+              --output "$INPUT_SARIF_FILE" \
               --fail-on none \
               "${POLICY_ARGS[@]}"
           fi
-          python -m skillguard scan "${{ inputs.path }}" \
+          python -m skillguard scan "$INPUT_PATH" \
             --format text \
-            --fail-on "${{ inputs.fail-on }}" \
+            --fail-on "$INPUT_FAIL_ON" \
             "${POLICY_ARGS[@]}"
         fi

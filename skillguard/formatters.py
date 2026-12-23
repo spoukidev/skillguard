@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from typing import Any
+from urllib.parse import quote
 
 from skillguard import __version__
 from skillguard.detectors import RULE_BY_ID
@@ -126,20 +128,23 @@ def format_scan_sarif(report: ScanReport) -> str:
         if f.rule_id not in rules_index:
             rule_def = RULE_BY_ID.get(f.rule_id)
             tags = ["security", "ai-agent-security", f.category, *f.owasp_agentic, *f.cwe, *f.atlas]
+            base_sev = rule_def.default_severity if rule_def else f.severity
+            raw_name = rule_def.name if rule_def else f.rule_id
+            pascal_name = "".join(p[:1].upper() + p[1:] for p in re.findall(r"[A-Za-z0-9]+", raw_name)) or f.rule_id
             rules_index[f.rule_id] = {
                 "id": f.rule_id,
-                "name": rule_def.name.replace(" ", "") if rule_def else f.rule_id,
+                "name": pascal_name,
                 "shortDescription": {"text": rule_def.name if rule_def else f.title},
                 "fullDescription": {"text": rule_def.description if rule_def else f.title},
                 "help": {
                     "text": rule_def.remediation if rule_def else f.remediation,
                     "markdown": f"**Remediation:** {rule_def.remediation if rule_def else f.remediation}",
                 },
-                "defaultConfiguration": {"level": f.severity.sarif_level},
+                "defaultConfiguration": {"level": base_sev.sarif_level},
                 "properties": {
                     "tags": tags,
                     "precision": "high",
-                    "security-severity": _security_severity_score(f.severity),
+                    "security-severity": _security_severity_score(base_sev),
                 },
             }
 
@@ -164,7 +169,7 @@ def format_scan_sarif(report: ScanReport) -> str:
                 "locations": [
                     {
                         "physicalLocation": {
-                            "artifactLocation": {"uri": f.file_path.replace("\\", "/")},
+                            "artifactLocation": {"uri": quote(f.file_path.replace("\\", "/"), safe="/")},
                             "region": region,
                         }
                     }
