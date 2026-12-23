@@ -113,6 +113,20 @@ def build_lock_entry(target: DiscoveredTarget, policy: PolicyConfig | None = Non
     return entry
 
 
+def _policy_file_info(target_path: Path, explicit_path: Path | None = None) -> tuple[str | None, str | None]:
+    """Locate the active policy file and return (name, sha256) for lockfile integrity pinning."""
+    if explicit_path is not None:
+        if explicit_path.is_file():
+            return explicit_path.name, _sha256_bytes(explicit_path.read_bytes())
+        return None, None
+    base_dir = target_path if target_path.is_dir() else target_path.parent
+    for candidate in (".skillguard.json", "skillguard.policy.json"):
+        p = base_dir / candidate
+        if p.is_file():
+            return candidate, _sha256_bytes(p.read_bytes())
+    return None, None
+
+
 def create_lockfile(
     target_path: Path,
     output_path: Path | None = None,
@@ -128,11 +142,14 @@ def create_lockfile(
     for target in targets:
         entries[target.rel_path] = build_lock_entry(target, policy=effective_policy)
 
+    pol_name, pol_sha = _policy_file_info(target_path, explicit_path=policy_path)
     lock_data: dict[str, Any] = {
         "schema_version": LOCKFILE_SCHEMA_VERSION,
         "tool": "skillguard",
         "tool_version": __version__,
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "policy_file": pol_name,
+        "policy_sha256": pol_sha,
         "entry_count": len(entries),
         "entries": entries,
     }
@@ -196,6 +213,27 @@ def verify_lockfile(
     current_map = {t.rel_path: t for t in current_targets}
 
     events: list[DriftEvent] = []
+
+    # 0. Verify policy file integrity to prevent rug-pull policy tampering
+    if "policy_sha256" in lock_data:
+        pinned_pol_name = lock_data.get("policy_file")
+        pinned_pol_sha = lock_data.get("policy_sha256")
+        cur_pol_name, cur_pol_sha = _policy_file_info(target_path, explicit_path=policy_path)
+        if pinned_pol_sha != cur_pol_sha:
+            pol_label = str(cur_pol_name or pinned_pol_name or ".skillguard.json")
+            events.append(
+                DriftEvent(
+                    event_type="POLICY_TAMPERED",
+                    severity=Severity.CRITICAL,
+                    rel_path=pol_label,
+                    summary=(
+                        f"Policy file '{pol_label}' changed since lockfile was pinned "
+                        "(possible rug-pull attempt to disable rules or ignore paths)."
+                    ),
+                    old_sha256=pinned_pol_sha,
+                    new_sha256=cur_pol_sha,
+                )
+            )
 
     # 1. Check pinned entries for removal or modification/rug-pull
     for rel_path, pinned in sorted(pinned_entries.items()):
@@ -331,6 +369,9 @@ def diff_paths(
     for label, old_t, new_t in pairs:
         old_findings: list[Finding] = scan_target(old_t, policy=policy) if old_t else []
         new_findings: list[Finding] = scan_target(new_t, policy=policy) if new_t else []
+        if policy:
+            old_findings, _ = policy.apply_to_findings(old_findings)
+            new_findings, _ = policy.apply_to_findings(new_findings)
 
         # Compare by (rule_id, evidence) so renamed single-file diffs match properly
         old_keys = {(f.rule_id, f.evidence) for f in old_findings}
